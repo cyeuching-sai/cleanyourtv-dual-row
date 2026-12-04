@@ -8,6 +8,8 @@ A remote-friendly Android TV launcher based on [Gathin23/CleanYourTV](https://gi
 
 *Captured on a Philips 50PUH8507.*
 
+[Download signed APKs](https://github.com/cyeuching-sai/cleanyourtv-dual-row/releases/latest)
+
 ## Start here
 
 | I want to… | Where to start |
@@ -42,7 +44,7 @@ Philips timer features depend on the TV firmware. The one-time standby timer wor
 
 ## Optional Android TV web app
 
-The `addon/web-app` branch is planned for a separately installable app that opens a website from a launcher card. It includes widescreen and remote-control adaptations for its example site. [Web app overview](./docs/web-app.md)
+The `addon/web-app` branch contains a separately installable app that opens a website from a launcher card. It includes widescreen and remote-control adaptations for its example site. [Web app overview](./docs/web-app.md)
 
 ## How we customized the TV with AI
 

@@ -8,6 +8,8 @@
 
 *畫面擷取自 Philips 50PUH8507。*
 
+[下載正式簽章 APK](https://github.com/cyeuching-sai/cleanyourtv-dual-row/releases/latest)
+
 ## 從這裡開始
 
 | 我想要 | 先看這裡 |
@@ -42,7 +44,7 @@
 
 ## 附加功能：Android TV 網頁 App
 
-`addon/web-app` 分支規劃放置可獨立安裝的網頁 App。點選桌面卡片即可開啟網站，範例包含橫向排版和遙控器操作調整。 [網頁 App 介紹](./docs/web-app.zh-TW.md)
+`addon/web-app` 分支提供可獨立安裝的網頁 App。點選桌面卡片即可開啟網站，範例包含橫向排版和遙控器操作調整。 [網頁 App 介紹](./docs/web-app.zh-TW.md)
 
 ## 如何用 AI 協助客製電視桌面
 
