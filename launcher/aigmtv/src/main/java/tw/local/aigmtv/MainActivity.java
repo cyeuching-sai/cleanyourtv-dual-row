@@ -53,7 +53,7 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     media.pause();
-                } else if (data.command === 'left' || data.command === 'right') {
+                } else if (['left','right'].includes(data.command)) {
                     const step = data.command === 'left' ? -10 : 10;
                     if (!media.seekable.length) return;
                     const start = media.seekable.start(0);
@@ -97,9 +97,12 @@ public final class MainActivity extends Activity {
                     .local-tv-focus { outline: 3px solid #8bdcff !important;
                         outline-offset: 2px !important; border-radius: 5px; }
                     .local-tv-controls { display: flex; gap: 12px; padding: 8px 18px;
-                        justify-content: center; }
+                        align-items: center; justify-content: center; }
+                    .local-tv-title { margin-right: auto; min-width: 0; overflow: hidden;
+                        text-overflow: ellipsis; white-space: nowrap; color: #e5eef9; }
                     .local-tv-controls button { padding: 6px 14px; border-radius: 6px;
-                        background: #252c36; }
+                        background: #252c36; flex: none; }
+                    .local-tv-controls button[hidden], .mctl .local-tv-episode-source { display: none !important; }
                     .mmenu.is-open :is(a, button) { min-height: 36px; }
                     .mmenu { right: 0 !important; width: min(44vw, 3.2rem) !important;
                         transition: none !important; }
@@ -109,21 +112,73 @@ public final class MainActivity extends Activity {
                         height: 100vh; max-width: none; z-index: 9999;
                     }
                 `;
+                const episodeControl = step => {
+                    const label = step === 'prev' ? '上一集' : '下一集';
+                    return [...document.querySelectorAll('.mctl [data-step], .mctl button, .mctl a')]
+                        .find(el => el.dataset.step === step ||
+                            (step === 'prev' && el.dataset.step === 'previous') ||
+                            el.textContent.trim() === label);
+                };
+                window.tvSelectEpisode = step => {
+                    const source = episodeControl(step);
+                    if (!source || source.matches(':disabled,[aria-disabled="true"]')) return false;
+                    source.click();
+                    return true;
+                };
+                const syncEpisodeControls = controls => {
+                    for (const step of ['prev', 'next']) {
+                        const source = episodeControl(step);
+                        controls.querySelector('[data-tv-action="' + step + '"]').hidden =
+                            !source || source.matches(':disabled,[aria-disabled="true"]');
+                        source?.classList.add('local-tv-episode-source');
+                    }
+                };
                 window.tvApplyLayout = () => {
                     if (!style.isConnected && document.documentElement) {
                         (document.head || document.documentElement).append(style);
                         performance.mark('local-tv-layout');
                     }
                     const player = document.querySelector('.mplayer');
-                    if (!player || player.previousElementSibling?.classList.contains('local-tv-controls')) return;
+                    if (!player) return;
+                    for (const control of document.querySelectorAll('.mctl button, .mctl a, .mbar button, .mbar a')) {
+                        const labels = {'换线路':'換線路', '线路':'線路',
+                            '选择线路':'選擇線路', '选集':'選集', '全屏':'全螢幕'};
+                        const walker = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+                        while (walker.nextNode()) {
+                            const node = walker.currentNode;
+                            const label = labels[node.data.trim()];
+                            if (label && label !== node.data.trim()) node.data = label;
+                        }
+                    }
+                    const watch = document.querySelector('.watch-title');
+                    const title = watch?.querySelector('h1')?.textContent.trim();
+                    const episode = watch?.querySelector('span')?.textContent.trim();
+                    const caption = [title, episode].filter(Boolean).join(' · ');
+                    const existing = player.previousElementSibling;
+                    if (existing?.classList.contains('local-tv-controls')) {
+                        const label = existing.querySelector('.local-tv-title');
+                        if (label.textContent !== caption) label.textContent = caption;
+                        syncEpisodeControls(existing);
+                        return;
+                    }
                     const controls = document.createElement('div');
                     controls.className = 'local-tv-controls';
-                    for (const [action,label] of [['play','播放／暫停'],['theater','滿版畫面']]) {
+                    const titleLabel = document.createElement('span');
+                    titleLabel.className = 'local-tv-title';
+                    titleLabel.textContent = caption;
+                    controls.append(titleLabel);
+                    for (const [action,label] of [['play','播放／暫停'],
+                                                   ['prev','上一集'],['next','下一集'],['theater','滿版畫面']]) {
                         const button = document.createElement('button');
                         button.textContent = label;
                         button.dataset.tvAction = action;
+                        if (action === 'prev' || action === 'next') {
+                            button.addEventListener('click', () => window.tvSelectEpisode(action));
+                        }
+
                         controls.append(button);
                     }
+                    syncEpisodeControls(controls);
                     player.before(controls);
                     performance.mark('local-tv-controls');
                 };
@@ -188,6 +243,50 @@ public final class MainActivity extends Activity {
                     return current;
                 };
 
+                const focusKey = 'local-tv-focus:' + location.pathname + location.search;
+                const cardLink = el => el.matches('a[href]') ? el.href : null;
+                let restoreFocus = !player;
+                const rememberCard = () => {
+                    if (player || !current || !isCard(current) || !cardLink(current)) return;
+                    const rect = current.getBoundingClientRect();
+                    try {
+                        sessionStorage.setItem(focusKey, JSON.stringify({
+                            href: cardLink(current), scroll: scrollY, x: rect.left, y: rect.top,
+                            continued: !!current.closest('[data-cw-list]')
+                        }));
+                    } catch (_) {}
+                };
+                const restoreCard = items => {
+                    try {
+                        const saved = JSON.parse(sessionStorage.getItem(focusKey));
+                        if (!saved) return null;
+                        const cards = items.filter(el => isCard(el) && cardLink(el));
+                        const exact = cards.filter(el => cardLink(el) === saved.href);
+                        const group = cards.filter(el =>
+                            !!el.closest('[data-cw-list]') === saved.continued);
+                        const sameGroup = exact.filter(el => group.includes(el));
+                        const candidates = sameGroup.length ? sameGroup : exact.length ? exact : group;
+                        if (!candidates.length) return null;
+                        scrollTo({top:saved.scroll, behavior:'instant'});
+                        const distance = el => {
+                            const rect = el.getBoundingClientRect();
+                            return Math.abs(rect.top - saved.y) * 3 + Math.abs(rect.left - saved.x);
+                        };
+                        const restored = candidates.reduce((best, el) => distance(el) < distance(best) ? el : best);
+                        scrollBy({top:restored.getBoundingClientRect().top - saved.y, behavior:'instant'});
+                        return restored;
+                    } catch (_) {
+                        return null;
+                    }
+                };
+                window.addEventListener('pagehide', rememberCard);
+                document.addEventListener('click', rememberCard, true);
+                window.addEventListener('pageshow', event => {
+                    if (event.persisted && !player) {
+                        restoreFocus = true;
+                        window.tvNavigate(0);
+                    }
+                });
                 window.tvNavigate = key => {
                     const panel = visiblePanel();
                     const items = Array.from((panel || document).querySelectorAll(selector)).filter(usable);
@@ -203,6 +302,17 @@ public final class MainActivity extends Activity {
                         }
                         activeMenu = panel;
                         key = 0;
+                    }
+                    if (restoreFocus && !panel && items.length) {
+                        restoreFocus = false;
+                        const restored = restoreCard(items);
+                        if (restored) {
+                            current?.classList.remove('local-tv-focus');
+                            current = restored;
+                            if (!onScreen(current)) {
+                                current.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'});
+                            }
+                        }
                     }
                     if (homeTab && key === 19 && current?.closest('[data-cw-list]')) {
                         continueCard = current;
@@ -271,7 +381,7 @@ public final class MainActivity extends Activity {
                     }
                     current.classList.add('local-tv-focus');
                     const action = current.dataset.tvAction;
-                    if (action === 'theater') return action;
+                    if (['theater','next','prev'].includes(action)) return action;
                     if (action === 'play' && player) {
                         const [x,y] = center(player.getBoundingClientRect());
                         return [x / innerWidth, y / innerHeight, 'play'];
@@ -280,6 +390,7 @@ public final class MainActivity extends Activity {
                     return onScreen(current) ? [x / innerWidth, y / innerHeight] : null;
                 };
                 window.tvClearFocus = () => current?.classList.remove('local-tv-focus');
+
                 const origins = ['https://v.attzy.com','https://play.aigm.tv','https://player.aigm.tv'];
                 let feedbackTimer;
                 window.tvMediaCommand = command => {
@@ -337,6 +448,7 @@ public final class MainActivity extends Activity {
     private float y;
     private boolean cursorMode;
     private boolean playerKeys;
+    private boolean playbackHintShown;
     private boolean returnToPlayerKeys;
     private boolean theater;
     private boolean pageReady;
@@ -465,6 +577,10 @@ public final class MainActivity extends Activity {
             if (event.isLongPress()) confirmLongPressed = true;
         }
         if (confirmKey && event.getAction() == KeyEvent.ACTION_UP && event.isCanceled()) return true;
+        if (pageReady && key == KeyEvent.KEYCODE_MEDIA_NEXT) {
+            if (event.getAction() == KeyEvent.ACTION_UP) nextEpisode();
+            return true;
+        }
         if (confirmKey && event.getAction() == KeyEvent.ACTION_UP
                 && (confirmLongPressed || event.getEventTime() - event.getDownTime() >= 500)
                 && video == null && pageReady) {
@@ -475,6 +591,14 @@ public final class MainActivity extends Activity {
             setCursorMode(enableCursor);
             Toast.makeText(this, enableCursor ? "游標操作" : "方向鍵操作",
                     Toast.LENGTH_SHORT).show();
+            return true;
+        }
+        if (!cursorMode && key == KeyEvent.KEYCODE_DPAD_DOWN && (video != null || theater)) {
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                if (video != null) hideVideo();
+                if (theater) leaveTheater();
+                else exitPlayerKeys();
+            }
             return true;
         }
         if (playerKeys && !cursorMode) {
@@ -491,7 +615,6 @@ public final class MainActivity extends Activity {
             if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) {
                 if (!theater && event.getAction() == KeyEvent.ACTION_UP) {
                     exitPlayerKeys();
-                    if (key == KeyEvent.KEYCODE_DPAD_DOWN) navigate(key, false);
                 }
                 return true;
             }
@@ -526,9 +649,28 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void showPlaybackHint() {
+        if (playbackHintShown) return;
+        playbackHintShown = true;
+        Toast.makeText(this, "左右各調整 10 秒，確認鍵播放／暫停，方向鍵向下回到控制列",
+                Toast.LENGTH_SHORT).show();
+    }
+
     private void exitPlayerKeys() {
         playerKeys = false;
         setCursorMode(false);
+    }
+
+    private void nextEpisode() {
+        web.evaluateJavascript("window.tvSelectEpisode?.('next')", result -> {
+            if (!"true".equals(result)) Toast.makeText(this, "目前沒有下一集", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void leaveTheater() {
+        theater = false;
+        web.evaluateJavascript("document.body.classList.remove('local-tv-theater')", null);
+        exitPlayerKeys();
     }
 
     private boolean useCursor() {
@@ -549,13 +691,20 @@ public final class MainActivity extends Activity {
     private void navigate(int key, boolean activate) {
         web.evaluateJavascript("window.tvNavigate?.(" + key + ")", value -> {
             if (!activate || useCursor() || value == null || "null".equals(value)) return;
+            if ("\"prev\"".equals(value)) {
+                web.evaluateJavascript("window.tvSelectEpisode?.('prev')", null);
+                return;
+            }
+            if ("\"next\"".equals(value)) {
+                nextEpisode();
+                return;
+            }
             if ("\"theater\"".equals(value)) {
                 theater = true;
                 web.evaluateJavascript("document.body.classList.add('local-tv-theater')", null);
                 playerKeys = true;
                 web.evaluateJavascript("document.querySelector('.mplayer iframe')?.focus()", null);
-                Toast.makeText(this, "左右快退／快轉，確認播放／暫停，返回退出滿版",
-                        Toast.LENGTH_SHORT).show();
+                showPlaybackHint();
                 return;
             }
             try {
@@ -563,7 +712,10 @@ public final class MainActivity extends Activity {
                 x = (float) (point.getDouble(0) * root.getWidth());
                 y = (float) (point.getDouble(1) * root.getHeight());
                 click();
-                if ("play".equals(point.optString(2))) playerKeys = true;
+                if ("play".equals(point.optString(2))) {
+                    playerKeys = true;
+                    showPlaybackHint();
+                }
             } catch (JSONException exception) {
                 android.util.Log.w("AiGmNavigation", "Unexpected navigation coordinates", exception);
             }
@@ -623,9 +775,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (theater) {
-            theater = false;
-            web.evaluateJavascript("document.body.classList.remove('local-tv-theater')", null);
-            exitPlayerKeys();
+            leaveTheater();
             return;
         }
         if (cursorMode || playerKeys) {
